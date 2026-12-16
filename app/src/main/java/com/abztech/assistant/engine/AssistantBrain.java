@@ -208,6 +208,14 @@ public class AssistantBrain {
                 if (actionDispatcher != null && actionDispatcher.launchApp(appName)) {
                     return new Response("Opening " + appName + " now.", "[LAUNCHING: " + appName + "]", "LAUNCH_APP");
                 }
+                if ("true".equals(intent.getSlot("isPlay")) && actionDispatcher != null) {
+                    String mediaQuery = appName.replaceFirst("(?i)^(?:the\\s+)?(?:song|track|music|album|playlist)\\s+", "").trim();
+                    if (actionDispatcher.playMediaSearch(mediaQuery)) {
+                        return new Response("Playing " + mediaQuery + ".", "[PLAYING: " + mediaQuery + "]", "MEDIA");
+                    }
+                    return new Response("I couldn't find an app called " + appName + ", and no music app could play it.",
+                            "[NOT FOUND: \"" + appName + "\"]", "APP_NOT_FOUND");
+                }
                 return new Response("I couldn't find an installed app named " + appName + " on this device.",
                         "[NOT FOUND: \"" + appName + "\"]", "APP_NOT_FOUND");
 
@@ -272,17 +280,66 @@ public class AssistantBrain {
                 }
                 return new Response("Cleared all notes.");
 
-            // CALL & SMS
-            case MAKE_CALL:
-                String target = intent.getSlot("target");
-                if (actionDispatcher != null) actionDispatcher.dialNumber(target);
-                return new Response("Calling " + target + " now.", "[CALLING: " + target + "]", "CALL");
+            // CALL & SMS (names are resolved through the contacts list)
+            case MAKE_CALL: {
+                String callTarget = intent.getSlot("target");
+                String calling = (actionDispatcher != null) ? actionDispatcher.dialNumber(callTarget) : callTarget;
+                if (calling == null) return contactNotFound(callTarget);
+                return new Response("Calling " + calling + " now.", "[CALLING: " + calling + "]", "CALL");
+            }
 
-            case SEND_SMS:
-                String recipient = intent.getSlot("recipient");
-                String message = intent.getSlot("message");
-                if (actionDispatcher != null) actionDispatcher.sendSms(recipient, message);
-                return new Response("Preparing message for " + recipient + ".", "[SMS TO: " + recipient + "]\n" + message, "SMS");
+            case SEND_SMS: {
+                String smsTo = intent.getSlot("recipient");
+                String smsBody = intent.getSlot("message");
+                String smsLabel = (actionDispatcher != null) ? actionDispatcher.sendSms(smsTo, smsBody) : smsTo;
+                if (smsLabel == null) return contactNotFound(smsTo);
+                return new Response("Preparing message for " + smsLabel + ".", "[SMS TO: " + smsLabel + "]\n" + smsBody, "SMS");
+            }
+
+            // MEDIA
+            case MEDIA_PLAY:
+            case MEDIA_PAUSE:
+            case MEDIA_NEXT:
+            case MEDIA_PREVIOUS: {
+                String mediaAction = intent.getType() == IntentType.MEDIA_PLAY ? "play"
+                        : intent.getType() == IntentType.MEDIA_PAUSE ? "pause"
+                        : intent.getType() == IntentType.MEDIA_NEXT ? "next" : "previous";
+                if (actionDispatcher != null) actionDispatcher.mediaControl(mediaAction);
+                String mediaSpoken = mediaAction.equals("play") ? "Playing."
+                        : mediaAction.equals("pause") ? "Paused."
+                        : mediaAction.equals("next") ? "Skipping to the next track." : "Going back to the previous track.";
+                return new Response(mediaSpoken, "[MEDIA: " + mediaAction.toUpperCase(Locale.ROOT) + "]", "MEDIA");
+            }
+
+            // BRIGHTNESS & DO NOT DISTURB
+            case BRIGHTNESS_UP:
+            case BRIGHTNESS_DOWN: {
+                int dir = intent.getType() == IntentType.BRIGHTNESS_UP ? 1 : -1;
+                return brightnessResponse(actionDispatcher != null ? actionDispatcher.adjustBrightness(dir) : -2);
+            }
+
+            case BRIGHTNESS_SET: {
+                int wanted = Math.max(1, Math.min(100, Integer.parseInt(intent.getSlotOrDefault("percent", "50"))));
+                return brightnessResponse(actionDispatcher != null ? actionDispatcher.setBrightnessPercent(wanted) : -2);
+            }
+
+            case DND_ON:
+            case DND_OFF: {
+                boolean dndEnable = intent.getType() == IntentType.DND_ON;
+                if (actionDispatcher != null && !actionDispatcher.setDoNotDisturb(dndEnable)) {
+                    return new Response("I need Do Not Disturb access first. I've opened the settings, so please allow Amara and ask me again.",
+                            "[PERMISSION: DO NOT DISTURB ACCESS]", "PERMISSION");
+                }
+                return new Response(dndEnable ? "Do Not Disturb is on." : "Do Not Disturb is off.",
+                        dndEnable ? "[DND: ON]" : "[DND: OFF]", "DND");
+            }
+
+            // REMINDERS & CALENDAR
+            case REMINDER:
+                return handleReminder(intent, false);
+
+            case CALENDAR_EVENT:
+                return handleReminder(intent, true);
 
             // MATH
             case MATH_CALCULATION:
@@ -384,6 +441,112 @@ public class AssistantBrain {
         };
         String pick = replies[random.nextInt(replies.length)];
         return new Response(pick, pick, "THANKS");
+    }
+
+    private Response contactNotFound(String name) {
+        return new Response("I couldn't find " + name + " in your contacts. Check that contacts permission is allowed, or say the number instead.",
+                "[CONTACT NOT FOUND: " + name + "]", "CONTACT_NOT_FOUND");
+    }
+
+    private Response brightnessResponse(int result) {
+        if (result == -1) {
+            return new Response("I need permission to change system settings first. I've opened the page, so please allow Amara and ask me again.",
+                    "[PERMISSION: MODIFY SYSTEM SETTINGS]", "PERMISSION");
+        }
+        if (result < 0) return new Response("I can't change the brightness right now.");
+        return new Response("Brightness set to " + result + " percent.", "[BRIGHTNESS: " + result + "%]", "BRIGHTNESS");
+    }
+
+    /** Resolves "5", "5 pm", "17:30" to the next time it occurs. A bare hour from 1 to 11 picks whichever of AM/PM comes up first. */
+    private static java.util.Calendar resolveClock(String timeText, java.util.Calendar now, boolean tomorrow) {
+        try {
+            String t = timeText.toLowerCase(Locale.ROOT).replace(".", "");
+            boolean pm = t.contains("pm");
+            boolean am = t.contains("am");
+            String digits = t.replaceAll("[^0-9:]", "");
+            int hour;
+            int minute = 0;
+            if (digits.contains(":")) {
+                String[] parts = digits.split(":");
+                hour = Integer.parseInt(parts[0]);
+                minute = Integer.parseInt(parts[1]);
+            } else {
+                hour = Integer.parseInt(digits);
+            }
+            if (hour > 23 || minute > 59) return null;
+            if (pm && hour < 12) hour += 12;
+            if (am && hour == 12) hour = 0;
+
+            java.util.Calendar target = (java.util.Calendar) now.clone();
+            target.set(java.util.Calendar.HOUR_OF_DAY, hour);
+            target.set(java.util.Calendar.MINUTE, minute);
+            target.set(java.util.Calendar.SECOND, 0);
+            target.set(java.util.Calendar.MILLISECOND, 0);
+            if (tomorrow) target.add(java.util.Calendar.DAY_OF_YEAR, 1);
+
+            if (!tomorrow && !pm && !am && hour >= 1 && hour <= 11 && target.getTimeInMillis() <= now.getTimeInMillis()) {
+                java.util.Calendar evening = (java.util.Calendar) target.clone();
+                evening.add(java.util.Calendar.HOUR_OF_DAY, 12);
+                if (evening.getTimeInMillis() > now.getTimeInMillis()) target = evening;
+            }
+            if (target.getTimeInMillis() <= now.getTimeInMillis()) {
+                target.add(java.util.Calendar.DAY_OF_YEAR, 1);
+            }
+            return target;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private Response handleReminder(IntentResult intent, boolean isEvent) {
+        String task = intent.getSlot("task");
+        if (task == null || task.isEmpty()) {
+            return new Response(isEvent ? "What should I call the event?" : "What should I remind you about?");
+        }
+        java.util.Calendar now = java.util.Calendar.getInstance();
+        java.util.Calendar target;
+
+        if (!isEvent && intent.hasSlot("delayValue")) {
+            int amount = Integer.parseInt(intent.getSlot("delayValue"));
+            String delayUnit = intent.getSlotOrDefault("delayUnit", "minutes");
+            if (delayUnit.startsWith("sec")) {
+                boolean timerOk = actionDispatcher != null && actionDispatcher.setTimer(Math.max(1, amount));
+                if (!timerOk) return new Response("I couldn't set that reminder.");
+                return new Response("Okay, I'll remind you to " + task + " in " + amount + " seconds.",
+                        "[REMINDER: " + task + " in " + amount + "s]", "REMINDER");
+            }
+            target = (java.util.Calendar) now.clone();
+            target.add(java.util.Calendar.MINUTE, delayUnit.startsWith("h") ? amount * 60 : amount);
+        } else if (intent.hasSlot("time")) {
+            target = resolveClock(intent.getSlot("time"), now, "tomorrow".equals(intent.getSlot("day")));
+            if (target == null) {
+                return new Response("I didn't catch the time. Try: 'remind me to call mom at 5 pm'.");
+            }
+        } else {
+            return new Response(isEvent
+                    ? "What time is the event? For example: 'add event " + task + " tomorrow at 3 pm'."
+                    : "When should I remind you? For example: 'remind me to " + task + " in 30 minutes'.");
+        }
+
+        String when = new SimpleDateFormat("EEEE h:mm a", Locale.getDefault()).format(target.getTime());
+        long hoursAway = (target.getTimeInMillis() - now.getTimeInMillis()) / (60L * 60L * 1000L);
+
+        // Alarm apps ring at the next occurrence of a clock time, so they're only right within the next 24 hours.
+        if (!isEvent && hoursAway < 24) {
+            int hour = target.get(java.util.Calendar.HOUR_OF_DAY);
+            int minute = target.get(java.util.Calendar.MINUTE);
+            if (actionDispatcher != null && actionDispatcher.setAlarm(hour, minute, "Reminder: " + task)) {
+                return new Response("Okay, I'll remind you to " + task + " at " + new SimpleDateFormat("h:mm a", Locale.getDefault()).format(target.getTime()) + ".",
+                        "[REMINDER: " + task + " @ " + String.format(Locale.getDefault(), "%02d:%02d", hour, minute) + "]", "REMINDER");
+            }
+            return new Response("I couldn't set that reminder.");
+        }
+
+        if (actionDispatcher != null && actionDispatcher.addCalendarEvent(task, target.getTimeInMillis())) {
+            return new Response("I've opened your calendar with " + task + " on " + when + ". Tap save to confirm.",
+                    "[CALENDAR: " + task + " | " + when + "]", "CALENDAR");
+        }
+        return new Response("I couldn't open a calendar app on this phone.");
     }
 
     private Response parseAndSetAlarm(String alarmTime) {
