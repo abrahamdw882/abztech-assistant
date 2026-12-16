@@ -1,12 +1,17 @@
 package com.abztech.assistant.engine;
 
+import android.Manifest;
 import android.app.ActivityManager;
+import android.app.NotificationManager;
+import android.app.SearchManager;
+import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.database.Cursor;
 import android.hardware.camera2.CameraAccessException;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraManager;
@@ -17,7 +22,11 @@ import android.os.Build;
 import android.os.Environment;
 import android.os.StatFs;
 import android.provider.AlarmClock;
+import android.provider.CalendarContract;
+import android.provider.ContactsContract;
+import android.provider.MediaStore;
 import android.provider.Settings;
+import android.view.KeyEvent;
 
 import com.abztech.assistant.data.Note;
 import com.abztech.assistant.data.NotesDatabaseHelper;
@@ -26,6 +35,7 @@ import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Pattern;
 
 /**
  * Executes on-device actions such as toggling hardware, launching apps,
@@ -293,7 +303,7 @@ public class ActionDispatcher implements IActionDispatcher {
         Intent intent = new Intent(AlarmClock.ACTION_SET_ALARM);
         intent.putExtra(AlarmClock.EXTRA_HOUR, hour);
         intent.putExtra(AlarmClock.EXTRA_MINUTES, minute);
-        intent.putExtra(AlarmClock.EXTRA_MESSAGE, message != null ? message : "Siri Alarm");
+        intent.putExtra(AlarmClock.EXTRA_MESSAGE, message != null ? message : "Amara Alarm");
         intent.putExtra(AlarmClock.EXTRA_SKIP_UI, false);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         if (intent.resolveActivity(context.getPackageManager()) != null) {
@@ -304,24 +314,221 @@ public class ActionDispatcher implements IActionDispatcher {
     }
 
     public void openSettings(String action) {
+        // On Android 10+ apps can't flip Wi-Fi themselves, but the quick panel puts the toggle one tap away.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && Settings.ACTION_WIFI_SETTINGS.equals(action)) {
+            try {
+                Intent panel = new Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY);
+                panel.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                context.startActivity(panel);
+                return;
+            } catch (Exception ignored) {
+                // fall through to the full settings page
+            }
+        }
         Intent intent = new Intent(action != null ? action : Settings.ACTION_SETTINGS);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         context.startActivity(intent);
     }
 
-    public void dialNumber(String numberOrName) {
-        Intent intent = new Intent(Intent.ACTION_DIAL);
-        intent.setData(Uri.parse("tel:" + Uri.encode(numberOrName)));
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        context.startActivity(intent);
+    private static final Pattern NUMBER_LIKE = Pattern.compile("^[+0-9 ()-]{3,}$");
+
+    private boolean has(String permission) {
+        return context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
     }
 
-    public void sendSms(String recipient, String message) {
+    /** Looks a spoken name up in the contacts. Returns {displayName, number} or null. Best match: exact, then starts-with, then shortest containing. */
+    private String[] resolveContact(String spokenName) {
+        if (spokenName == null || spokenName.trim().isEmpty() || !has(Manifest.permission.READ_CONTACTS)) return null;
+        String wanted = spokenName.trim().toLowerCase(Locale.ROOT);
+        Cursor cursor = null;
+        try {
+            ContentResolver resolver = context.getContentResolver();
+            cursor = resolver.query(
+                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                    new String[]{
+                            ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                            ContactsContract.CommonDataKinds.Phone.NUMBER
+                    },
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " LIKE ?",
+                    new String[]{"%" + wanted + "%"},
+                    null);
+            if (cursor == null) return null;
+
+            String[] best = null;
+            int bestScore = -1;
+            while (cursor.moveToNext()) {
+                String name = cursor.getString(0);
+                String number = cursor.getString(1);
+                if (name == null || number == null) continue;
+                String lower = name.toLowerCase(Locale.ROOT);
+                int score;
+                if (lower.equals(wanted)) score = 3000;
+                else if (lower.startsWith(wanted + " ") || lower.startsWith(wanted)) score = 2000 - lower.length();
+                else score = 1000 - lower.length();
+                if (score > bestScore) {
+                    bestScore = score;
+                    best = new String[]{name, number};
+                }
+            }
+            return best;
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (cursor != null) cursor.close();
+        }
+    }
+
+    public String dialNumber(String numberOrName) {
+        if (numberOrName == null) return null;
+        String label;
+        String number;
+        if (NUMBER_LIKE.matcher(numberOrName.trim()).matches()) {
+            number = numberOrName.trim();
+            label = number;
+        } else {
+            String[] hit = resolveContact(numberOrName);
+            if (hit == null) return null;
+            label = hit[0];
+            number = hit[1];
+        }
+
+        Uri uri = Uri.parse("tel:" + Uri.encode(number));
+        Intent call = new Intent(has(Manifest.permission.CALL_PHONE) ? Intent.ACTION_CALL : Intent.ACTION_DIAL, uri);
+        call.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            context.startActivity(call);
+        } catch (SecurityException e) {
+            Intent dial = new Intent(Intent.ACTION_DIAL, uri);
+            dial.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(dial);
+        }
+        return label;
+    }
+
+    public String sendSms(String recipient, String message) {
+        if (recipient == null) return null;
+        String label;
+        String number;
+        if (NUMBER_LIKE.matcher(recipient.trim()).matches()) {
+            number = recipient.trim();
+            label = number;
+        } else {
+            String[] hit = resolveContact(recipient);
+            if (hit == null) return null;
+            label = hit[0];
+            number = hit[1];
+        }
         Intent intent = new Intent(Intent.ACTION_SENDTO);
-        intent.setData(Uri.parse("smsto:" + Uri.encode(recipient)));
-        intent.putExtra("sms_body", message);
+        intent.setData(Uri.parse("smsto:" + Uri.encode(number)));
+        intent.putExtra("sms_body", message != null ? message : "");
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         context.startActivity(intent);
+        return label;
+    }
+
+    // ---- Media ----
+
+    public boolean mediaControl(String action) {
+        int keyCode;
+        switch (action) {
+            case "play": keyCode = KeyEvent.KEYCODE_MEDIA_PLAY; break;
+            case "pause": keyCode = KeyEvent.KEYCODE_MEDIA_PAUSE; break;
+            case "next": keyCode = KeyEvent.KEYCODE_MEDIA_NEXT; break;
+            case "previous": keyCode = KeyEvent.KEYCODE_MEDIA_PREVIOUS; break;
+            default: return false;
+        }
+        AudioManager audio = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+        if (audio == null) return false;
+        audio.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, keyCode));
+        audio.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, keyCode));
+        return true;
+    }
+
+    public boolean playMediaSearch(String query) {
+        Intent intent = new Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH);
+        intent.putExtra(SearchManager.QUERY, query);
+        intent.putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*");
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (intent.resolveActivity(context.getPackageManager()) == null) return false;
+        try {
+            context.startActivity(intent);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    // ---- Brightness & Do Not Disturb (both need a one-time special permission) ----
+
+    private boolean ensureCanWriteSettings() {
+        if (Settings.System.canWrite(context)) return true;
+        try {
+            Intent intent = new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:" + context.getPackageName()));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(intent);
+        } catch (Exception ignored) {}
+        return false;
+    }
+
+    public int setBrightnessPercent(int percent) {
+        if (!ensureCanWriteSettings()) return -1;
+        int clamped = Math.max(1, Math.min(100, percent));
+        try {
+            ContentResolver resolver = context.getContentResolver();
+            Settings.System.putInt(resolver, Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL);
+            Settings.System.putInt(resolver, Settings.System.SCREEN_BRIGHTNESS, Math.round(clamped * 255f / 100f));
+            return clamped;
+        } catch (Exception e) {
+            return -2;
+        }
+    }
+
+    public int adjustBrightness(int direction) {
+        if (!ensureCanWriteSettings()) return -1;
+        int current;
+        try {
+            current = Settings.System.getInt(context.getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, 128);
+        } catch (Exception e) {
+            current = 128;
+        }
+        int currentPercent = Math.round(current * 100f / 255f);
+        return setBrightnessPercent(currentPercent + direction * 20);
+    }
+
+    public boolean setDoNotDisturb(boolean enable) {
+        NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (manager == null) return false;
+        if (!manager.isNotificationPolicyAccessGranted()) {
+            try {
+                Intent intent = new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS);
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                context.startActivity(intent);
+            } catch (Exception ignored) {}
+            return false;
+        }
+        // PRIORITY (not NONE) so alarms still ring.
+        manager.setInterruptionFilter(enable
+                ? NotificationManager.INTERRUPTION_FILTER_PRIORITY
+                : NotificationManager.INTERRUPTION_FILTER_ALL);
+        return true;
+    }
+
+    // ---- Calendar ----
+
+    public boolean addCalendarEvent(String title, long startMillis) {
+        Intent intent = new Intent(Intent.ACTION_INSERT)
+                .setData(CalendarContract.Events.CONTENT_URI)
+                .putExtra(CalendarContract.Events.TITLE, title)
+                .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, startMillis)
+                .putExtra(CalendarContract.EXTRA_EVENT_END_TIME, startMillis + 60L * 60L * 1000L);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (intent.resolveActivity(context.getPackageManager()) == null) return false;
+        try {
+            context.startActivity(intent);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     public String saveNote(String text) {
