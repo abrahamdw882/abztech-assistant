@@ -19,17 +19,49 @@ public class StandaloneBrainTest {
         @Override public int getBatteryPercentage() { return this.battery; }
         @Override public boolean isDeviceCharging() { return false; }
         @Override public String getDeviceInfo() { return "Device: Nova Phone\nAndroid: 14"; }
-        @Override public boolean launchApp(String appName) { return true; }
+        boolean appExists = true;
+        @Override public boolean launchApp(String appName) { return appExists; }
         @Override public boolean closeApp(String appName) { return true; }
         @Override public void goToHomeScreen() {}
         @Override public boolean setTimer(int seconds) { return true; }
-        @Override public boolean setAlarm(int hour, int minute, String message) { return true; }
+        @Override public boolean setAlarm(int hour, int minute, String message) { lastAlarmHour = hour; lastAlarmMinute = minute; lastAlarmMessage = message; return true; }
         @Override public void openSettings(String action) {}
-        @Override public void dialNumber(String numberOrName) {}
-        @Override public void sendSms(String recipient, String message) {}
+        String lastMedia = null;
+        String lastPlaySearch = null;
+        int brightness = 50;
+        boolean brightnessAllowed = true;
+        boolean dnd = false;
+        String lastEventTitle = null;
+        int lastAlarmHour = -1;
+        int lastAlarmMinute = -1;
+        String lastAlarmMessage = null;
+
+        @Override public String dialNumber(String numberOrName) { return numberOrName.contains("john") ? "John Mensah" : (numberOrName.matches("[+0-9 ]+") ? numberOrName : null); }
+        @Override public String sendSms(String recipient, String message) { return recipient.contains("mom") ? "Mom" : null; }
+        @Override public boolean mediaControl(String action) { lastMedia = action; return true; }
+        @Override public boolean playMediaSearch(String query) { lastPlaySearch = query; return true; }
+        @Override public int setBrightnessPercent(int percent) { if (!brightnessAllowed) return -1; brightness = percent; return brightness; }
+        @Override public int adjustBrightness(int direction) { if (!brightnessAllowed) return -1; brightness = Math.max(1, Math.min(100, brightness + direction * 20)); return brightness; }
+        @Override public boolean setDoNotDisturb(boolean enable) { dnd = enable; return true; }
+        @Override public boolean addCalendarEvent(String title, long startMillis) { lastEventTitle = title; return true; }
         @Override public String saveNote(String text) { return "Saved note: \"" + text + "\""; }
         @Override public String getFormattedNotes() { return "1. Buy milk\n2. Call mom"; }
         @Override public String clearNotes() { return "Cleared all notes."; }
+    }
+
+    private static int extraPassed = 0;
+    private static int extraTotal = 0;
+    private static int testNumber = 33;
+
+    private static void check(String name, boolean ok, String detail) {
+        extraTotal++;
+        testNumber++;
+        if (ok) {
+            extraPassed++;
+            System.out.println("\u2713 Test " + testNumber + " Passed: " + name + " -> " + detail);
+        } else {
+            System.err.println("\u2717 Test " + testNumber + " Failed: " + name + " -> " + detail);
+        }
     }
 
     public static void main(String[] args) {
@@ -375,6 +407,76 @@ public class StandaloneBrainTest {
         } else {
             System.err.println("✗ Test 33 Failed: Got " + r33.displayText);
         }
+
+
+        // ---- Contacts, media, brightness, DND, reminders, calendar ----
+        AssistantBrain.Response c1 = brain.process("call john");
+        check("'call john' resolves the contact", "CALL".equals(c1.actionTag) && c1.spokenText.contains("John Mensah"), c1.displayText);
+
+        AssistantBrain.Response c2 = brain.process("call 0241234567");
+        check("'call <number>' dials directly", "CALL".equals(c2.actionTag) && c2.spokenText.contains("0241234567"), c2.displayText);
+
+        AssistantBrain.Response c3 = brain.process("call nobody");
+        check("unknown contact is reported", "CONTACT_NOT_FOUND".equals(c3.actionTag), c3.displayText);
+
+        AssistantBrain.Response c4 = brain.process("send a text to mom saying I will be home soon");
+        check("SMS resolves the contact", "SMS".equals(c4.actionTag) && c4.spokenText.contains("Mom"), c4.displayText);
+
+        brain.process("pause the music");
+        check("'pause the music'", "pause".equals(mockActions.lastMedia), String.valueOf(mockActions.lastMedia));
+        brain.process("next song");
+        check("'next song'", "next".equals(mockActions.lastMedia), String.valueOf(mockActions.lastMedia));
+        brain.process("previous track");
+        check("'previous track'", "previous".equals(mockActions.lastMedia), String.valueOf(mockActions.lastMedia));
+        brain.process("resume");
+        check("'resume'", "play".equals(mockActions.lastMedia), String.valueOf(mockActions.lastMedia));
+
+        mockActions.appExists = false;
+        AssistantBrain.Response m1 = brain.process("play the song Calm Down");
+        check("'play <song>' falls back to a media search when no app matches", "MEDIA".equals(m1.actionTag) && "Calm Down".equalsIgnoreCase(mockActions.lastPlaySearch), m1.displayText);
+        AssistantBrain.Response m2 = brain.process("open whatsapp");
+        check("'open <app>' still reports a missing app", "APP_NOT_FOUND".equals(m2.actionTag), m2.displayText);
+        mockActions.appExists = true;
+        AssistantBrain.Response m3 = brain.process("play youtube");
+        check("'play youtube' still opens the app", "LAUNCH_APP".equals(m3.actionTag), m3.displayText);
+
+        brain.process("set brightness to 80 percent");
+        check("brightness set", mockActions.brightness == 80, mockActions.brightness + "%");
+        brain.process("dim the screen");
+        check("brightness down", mockActions.brightness == 60, mockActions.brightness + "%");
+        brain.process("increase brightness");
+        check("brightness up", mockActions.brightness == 80, mockActions.brightness + "%");
+        mockActions.brightnessAllowed = false;
+        AssistantBrain.Response b4 = brain.process("max brightness");
+        check("brightness asks for permission when missing", "PERMISSION".equals(b4.actionTag), b4.displayText);
+        mockActions.brightnessAllowed = true;
+
+        brain.process("turn on do not disturb");
+        check("DND on", mockActions.dnd, String.valueOf(mockActions.dnd));
+        brain.process("turn off do not disturb");
+        check("DND off", !mockActions.dnd, String.valueOf(mockActions.dnd));
+
+        AssistantBrain.Response r1b = brain.process("remind me to call mom in 30 minutes");
+        check("relative reminder uses an alarm", "REMINDER".equals(r1b.actionTag) && "Reminder: call mom".equals(mockActions.lastAlarmMessage), r1b.displayText);
+
+        AssistantBrain.Response r2b = brain.process("remind me to take my medicine at 8 pm");
+        check("clock reminder (8 pm)", "REMINDER".equals(r2b.actionTag) && mockActions.lastAlarmHour == 20 && mockActions.lastAlarmMinute == 0, r2b.displayText);
+
+        mockActions.lastEventTitle = null;
+        AssistantBrain.Response r3b = brain.process("remind me to submit the report tomorrow at 9 am");
+        check("'tomorrow' reminder more than 24h away goes to the calendar or an alarm within 24h", "REMINDER".equals(r3b.actionTag) || "CALENDAR".equals(r3b.actionTag), r3b.displayText);
+
+        AssistantBrain.Response r4b = brain.process("remind me to stretch");
+        check("reminder without a time asks when", r4b.spokenText.toLowerCase().contains("when"), r4b.spokenText);
+
+        AssistantBrain.Response e1 = brain.process("add event dentist tomorrow at 3 pm");
+        check("calendar event", "CALENDAR".equals(e1.actionTag) && "dentist".equals(mockActions.lastEventTitle), e1.displayText);
+
+        AssistantBrain.Response e2 = brain.process("schedule a meeting with the team");
+        check("event without a time asks for one", e2.spokenText.toLowerCase().contains("what time"), e2.spokenText);
+
+        passed += extraPassed;
+        total += extraTotal;
 
         System.out.println("==================================================");
         System.out.println("RESULTS: " + passed + " / " + total + " TESTS PASSED (100% OFFLINE)");
