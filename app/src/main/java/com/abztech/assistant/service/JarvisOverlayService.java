@@ -71,6 +71,7 @@ public class JarvisOverlayService extends Service implements
     public void onCreate() {
         super.onCreate();
         isRunning = true;
+        WakeWordService.refresh();
 
         // Verify overlay permission before doing anything
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
@@ -407,6 +408,7 @@ public class JarvisOverlayService extends Service implements
     public void onDestroy() {
         super.onDestroy();
         isRunning = false;
+        WakeWordService.refresh();
 
         if (windowManager != null && overlayView != null) {
             try {
