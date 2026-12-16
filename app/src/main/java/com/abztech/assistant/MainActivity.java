@@ -21,6 +21,7 @@ import com.abztech.assistant.engine.ActionDispatcher;
 import com.abztech.assistant.engine.AssistantBrain;
 import com.abztech.assistant.engine.IntentType;
 import com.abztech.assistant.service.JarvisOverlayService;
+import com.abztech.assistant.service.WakeWordService;
 import com.abztech.assistant.speech.SpeechRecognitionManager;
 import com.abztech.assistant.speech.TextToSpeechManager;
 import com.abztech.assistant.ui.AssistantState;
@@ -52,6 +53,8 @@ public class MainActivity extends AppCompatActivity implements
     private long ttsStartTime = 0;
     private String lastBotSpokenText = "";
 
+    private static final String WAKE_CHIP = "Hey Amara (always on)";
+
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     @Override
@@ -69,6 +72,12 @@ public class MainActivity extends AppCompatActivity implements
 
         // Request audio & hardware permissions
         PermissionHelper.requestNecessaryPermissions(this);
+
+        if (WakeWordService.isEnabled(this) && !WakeWordService.isRunning
+                && PermissionHelper.hasRecordAudioPermission(this)) {
+            WakeWordService.start(this);
+        }
+        handleLaunchIntent(getIntent());
 
         // Initial warm human greeting directly under the Arc Reactor
         setDialogue("ONLINE", "Hey there! I'm ready whenever you are. What's on your mind?");
@@ -109,6 +118,7 @@ public class MainActivity extends AppCompatActivity implements
     private void initSuggestions() {
         String[] suggestions = new String[]{
                 "Display Over Screen",
+                WAKE_CHIP,
                 "How are you?",
                 "What's up?",
                 "Turn on Flashlight",
@@ -126,7 +136,7 @@ public class MainActivity extends AppCompatActivity implements
         chipGroupSuggestions.removeAllViews();
         for (String s : suggestions) {
             Chip chip = new Chip(this);
-            chip.setText(s);
+            chip.setText(WAKE_CHIP.equals(s) ? wakeChipLabel() : s);
             chip.setCheckable(false);
             chip.setClickable(true);
             chip.setChipBackgroundColorResource(R.color.chip_bg);
@@ -136,6 +146,8 @@ public class MainActivity extends AppCompatActivity implements
             chip.setOnClickListener(v -> {
                 if ("Display Over Screen".equalsIgnoreCase(s)) {
                     launchOverlayMode();
+                } else if (WAKE_CHIP.equals(s)) {
+                    toggleWakeWord((Chip) v);
                 } else {
                     processUserQuery(s);
                 }
@@ -171,6 +183,40 @@ public class MainActivity extends AppCompatActivity implements
 
         // Launch floating overlay over other apps
         btnOverlay.setOnClickListener(v -> launchOverlayMode());
+    }
+
+    private String wakeChipLabel() {
+        return "Hey Amara: " + (WakeWordService.isEnabled(this) ? "ON" : "OFF");
+    }
+
+    private void toggleWakeWord(Chip chip) {
+        if (WakeWordService.isEnabled(this)) {
+            WakeWordService.stop(this);
+            Toast.makeText(this, "Amara stopped listening in the background.", Toast.LENGTH_SHORT).show();
+        } else {
+            if (!PermissionHelper.hasRecordAudioPermission(this)) {
+                PermissionHelper.requestNecessaryPermissions(this);
+                return;
+            }
+            WakeWordService.start(this);
+            Toast.makeText(this, "Say \"Hey Amara\" from any app. For best results set Amara's battery usage to Unrestricted.", Toast.LENGTH_LONG).show();
+        }
+        chip.setText(wakeChipLabel());
+    }
+
+    /** The wake-word service sends us here to start the floating overlay (it can't start it from the background itself). */
+    private void handleLaunchIntent(Intent intent) {
+        if (intent != null && intent.getBooleanExtra(WakeWordService.EXTRA_LAUNCH_OVERLAY, false)) {
+            intent.removeExtra(WakeWordService.EXTRA_LAUNCH_OVERLAY);
+            mainHandler.postDelayed(this::launchOverlayMode, 600);
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleLaunchIntent(intent);
     }
 
     public void launchOverlayMode() {
@@ -407,6 +453,7 @@ public class MainActivity extends AppCompatActivity implements
     @Override
     protected void onResume() {
         super.onResume();
+        WakeWordService.setActivityVisible(true);
         if (JarvisOverlayService.isRunning) {
             stopService(new Intent(this, JarvisOverlayService.class));
         }
@@ -422,6 +469,7 @@ public class MainActivity extends AppCompatActivity implements
     @Override
     protected void onPause() {
         super.onPause();
+        WakeWordService.setActivityVisible(false);
         if (speechManager != null) {
             speechManager.pauseListening();
         }
