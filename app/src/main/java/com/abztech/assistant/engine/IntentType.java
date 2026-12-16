@@ -55,6 +55,23 @@ public enum IntentType {
     SHOW_NOTES,
     CLEAR_NOTES,
 
+    // Media playback
+    MEDIA_PLAY,
+    MEDIA_PAUSE,
+    MEDIA_NEXT,
+    MEDIA_PREVIOUS,
+
+    // Display & sound modes
+    BRIGHTNESS_UP,
+    BRIGHTNESS_DOWN,
+    BRIGHTNESS_SET,
+    DND_ON,
+    DND_OFF,
+
+    // Reminders & calendar
+    REMINDER,
+    CALENDAR_EVENT,
+
     // Telephony / Comms
     MAKE_CALL,
     SEND_SMS,
