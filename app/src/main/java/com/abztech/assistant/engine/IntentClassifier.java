@@ -32,6 +32,66 @@ public class IntentClassifier {
             return new IntentResult(IntentType.WAKE_WORD, 1.0f, rawText);
         }
 
+
+        // 0.5 MEDIA, BRIGHTNESS, DO NOT DISTURB, REMINDERS & CALENDAR
+        String cmd = text.replaceAll("^(?:please\\s+|can\\s+you\\s+|could\\s+you\\s+)", "").trim();
+
+        Matcher reminderMatcher = Pattern.compile("^(?:remind\\s+me|set\\s+(?:a\\s+)?reminder|create\\s+(?:a\\s+)?reminder|add\\s+(?:a\\s+)?reminder)\\s*(.*)$").matcher(cmd);
+        if (reminderMatcher.find()) {
+            IntentResult reminder = new IntentResult(IntentType.REMINDER, 1.0f, rawText);
+            String task = extractTimePhrases(reminderMatcher.group(1), reminder);
+            task = task.replaceAll("^(?:to|that|about|for)\\s+", "").trim();
+            if (!task.isEmpty()) reminder.putSlot("task", task);
+            return reminder;
+        }
+
+        Matcher eventMatcher = Pattern.compile("^(?:add|create|schedule|put|set\\s+up)\\s+(?:an?\\s+)?(?:event|meeting|appointment)\\s*(?:called|named|titled|for|about|:)?\\s*(.*)$").matcher(cmd);
+        if (eventMatcher.find()) {
+            IntentResult event = new IntentResult(IntentType.CALENDAR_EVENT, 1.0f, rawText);
+            String title = extractTimePhrases(eventMatcher.group(1), event);
+            title = title.replaceAll("^(?:to|that|about|for|called|named)\\s+", "").trim();
+            if (!title.isEmpty()) event.putSlot("task", title);
+            return event;
+        }
+
+        if (matchesAny(cmd, "^(?:pause|stop|halt)(?:\\s+(?:the\\s+)?(?:music|song|songs|track|playback|audio|video))?$", "^stop\\s+playing(?:\\s+music)?$")) {
+            return new IntentResult(IntentType.MEDIA_PAUSE, 1.0f, rawText);
+        }
+        if (matchesAny(cmd, "^(?:play|resume|continue|unpause)(?:\\s+(?:the\\s+)?(?:music|song|songs|track|playback|audio))?$")) {
+            return new IntentResult(IntentType.MEDIA_PLAY, 1.0f, rawText);
+        }
+        if (matchesAny(cmd, "^(?:next|skip)(?:\\s+(?:this\\s+|the\\s+)?(?:song|track|music))?$", "^play\\s+(?:the\\s+)?next\\s+(?:song|track)$")) {
+            return new IntentResult(IntentType.MEDIA_NEXT, 1.0f, rawText);
+        }
+        if (matchesAny(cmd, "^(?:previous|go\\s+back)(?:\\s+(?:song|track))?$", "^(?:play\\s+)?(?:the\\s+)?(?:previous|last)\\s+(?:song|track)$")) {
+            return new IntentResult(IntentType.MEDIA_PREVIOUS, 1.0f, rawText);
+        }
+
+        Matcher brightnessSet = Pattern.compile("^(?:set|change|put)?\\s*(?:the\\s+)?(?:screen\\s+)?brightness\\s+(?:to|at)\\s+(\\d{1,3})\\s*(?:%|percent)?$").matcher(cmd);
+        if (brightnessSet.find()) {
+            return new IntentResult(IntentType.BRIGHTNESS_SET, 1.0f, rawText).putSlot("percent", brightnessSet.group(1));
+        }
+        if (matchesAny(cmd, "^(?:max|maximum|full)\\s+(?:screen\\s+)?brightness$", "^(?:set\\s+)?brightness\\s+(?:to\\s+)?(?:max|maximum|full)$")) {
+            return new IntentResult(IntentType.BRIGHTNESS_SET, 1.0f, rawText).putSlot("percent", "100");
+        }
+        if (matchesAny(cmd, "^(?:min|minimum|lowest)\\s+(?:screen\\s+)?brightness$", "^(?:set\\s+)?brightness\\s+(?:to\\s+)?(?:min|minimum|lowest)$")) {
+            return new IntentResult(IntentType.BRIGHTNESS_SET, 1.0f, rawText).putSlot("percent", "1");
+        }
+        if (matchesAny(cmd, "^(?:increase|raise|turn\\s+up|brighten|up)\\s+(?:the\\s+)?(?:screen\\s+)?brightness$", "^brightness\\s+up$", "^make\\s+(?:the\\s+)?screen\\s+brighter$")) {
+            return new IntentResult(IntentType.BRIGHTNESS_UP, 1.0f, rawText);
+        }
+        if (matchesAny(cmd, "^(?:decrease|lower|reduce|turn\\s+down|dim|down)\\s+(?:the\\s+)?(?:screen\\s+)?brightness$", "^brightness\\s+down$", "^make\\s+(?:the\\s+)?screen\\s+dimmer$", "^dim\\s+(?:the\\s+)?screen$")) {
+            return new IntentResult(IntentType.BRIGHTNESS_DOWN, 1.0f, rawText);
+        }
+
+        String dndName = "(?:do\\s+not\\s+disturb|don'?t\\s+disturb|dnd)(?:\\s+mode)?";
+        if (matchesAny(cmd, "^(?:turn\\s+on|enable|activate|switch\\s+on|start)\\s+" + dndName + "$", "^" + dndName + "\\s+on$", "^" + dndName + "$")) {
+            return new IntentResult(IntentType.DND_ON, 1.0f, rawText);
+        }
+        if (matchesAny(cmd, "^(?:turn\\s+off|disable|deactivate|switch\\s+off|stop|end)\\s+" + dndName + "$", "^" + dndName + "\\s+off$")) {
+            return new IntentResult(IntentType.DND_OFF, 1.0f, rawText);
+        }
+
         // 1. GREETINGS & CASUAL HUMAN SMALL TALK
         if (matchesAny(text, "^(how\\s+are\\s+you|how're\\s+you|how\\s+are\\s+you\\s+doing|how's\\s+it\\s+going|how\\s+you\\s+doing|you\\s+good|how\\s+have\\s+you\\s+been).*")) {
             return new IntentResult(IntentType.HOW_ARE_YOU, 1.0f, rawText);
@@ -182,8 +242,12 @@ public class IntentClassifier {
             Matcher rawAppMatcher = rawAppPattern.matcher(rawText.trim());
             String targetApp = (rawAppMatcher.find()) ? rawAppMatcher.group(1).trim() : targetAppLower;
 
-            return new IntentResult(IntentType.OPEN_APP, 0.95f, rawText)
+            IntentResult openResult = new IntentResult(IntentType.OPEN_APP, 0.95f, rawText)
                     .putSlot("appName", targetApp);
+            if (text.matches("^(?:please\\s+|can\\s+you\\s+|could\\s+you\\s+)?play\\b.*")) {
+                openResult.putSlot("isPlay", "true");
+            }
+            return openResult;
         }
 
         // 10. CLOSE APP & HOME NAVIGATION
@@ -245,6 +309,32 @@ public class IntentClassifier {
 
         // 12. FALLBACK WITH FUZZY APPS OR UNKNOWN
         return new IntentResult(IntentType.UNKNOWN, 0.0f, rawText);
+    }
+
+
+    private static final Pattern DELAY_PATTERN = Pattern.compile("\\bin\\s+(\\d+)\\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?)\\b");
+    private static final Pattern CLOCK_PATTERN = Pattern.compile("\\b(?:at|by)\\s+(\\d{1,2}(?::\\d{2})?\\s*(?:a\\.?m\\.?|p\\.?m\\.?)?)(?=\\s|$)");
+    private static final Pattern DAY_PATTERN = Pattern.compile("\\b(tomorrow|today|tonight)\\b");
+
+    /** Pulls "in 10 minutes", "at 5 pm" and "tomorrow/today" out of a phrase into slots; returns what is left (the task/title). */
+    private static String extractTimePhrases(String rest, IntentResult result) {
+        String s = rest == null ? "" : rest;
+        Matcher m = DELAY_PATTERN.matcher(s);
+        if (m.find()) {
+            result.putSlot("delayValue", m.group(1)).putSlot("delayUnit", m.group(2));
+            s = s.substring(0, m.start()) + " " + s.substring(m.end());
+        }
+        m = CLOCK_PATTERN.matcher(s);
+        if (m.find()) {
+            result.putSlot("time", m.group(1).trim());
+            s = s.substring(0, m.start()) + " " + s.substring(m.end());
+        }
+        m = DAY_PATTERN.matcher(s);
+        if (m.find()) {
+            result.putSlot("day", m.group(1).equals("tomorrow") ? "tomorrow" : "today");
+            s = s.substring(0, m.start()) + " " + s.substring(m.end());
+        }
+        return s.replaceAll("\\s+", " ").trim();
     }
 
     private boolean matchesAny(String text, String... patterns) {
