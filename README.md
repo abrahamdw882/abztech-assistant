@@ -1,8 +1,6 @@
-# Amara Assistant — Offline AI Assistant for Android (Java)
+# Amara Assistant: Offline AI Assistant for Android (Java)
 
-**Amara Assistant** is a fast, lightweight, and completely **offline** AI voice assistant for Android built entirely in **pure Java**. Designed with a futuristic Arc Reactor holographic HUD, system-wide floating overlay mode, instant offline speech recognition, app launching & closing, device hardware controls, math calculations, local voice notes, and encyclopedic knowledge—**running 100% locally with zero internet connection and zero battery-draining Large Language Models (LLMs)**.
-
----
+**Amara Assistant** is a fast, lightweight, and completely **offline** AI voice assistant for Android built entirely in **pure Java**. Designed with a futuristic Arc Reactor holographic HUD, system-wide floating overlay mode, instant offline speech recognition, app launching & closing, device hardware controls, math calculations, local voice notes, and encyclopedic knowledge, **running 100% locally with zero internet connection and zero battery-draining Large Language Models (LLMs)**.
 
 <p align="center">
   <a href="https://github.com/abrahamdw882/abztech-assistant/raw/refs/heads/main/amara.apk">
@@ -17,21 +15,21 @@
 
 ## Why Not a Heavy LLM?
 
-Running a 4B–8B parameter Large Language Model locally on a mobile phone consumes 4GB–8GB of RAM, generates excessive device heat, drains battery rapidly, and introduces a 5–15 second response delay.
+Running a 4B to 8B parameter Large Language Model locally on a mobile phone consumes 4GB to 8GB of RAM, generates excessive device heat, drains battery rapidly, and introduces a 5 to 15 second response delay.
 
 Instead, **Amara Assistant** uses a **high-speed, multi-layer Natural Language Understanding (NLU) pipeline** that operates deterministically and instantaneously:
-- **Deterministic Intent Classifier & Slot Extractor**: Parses commands and extracts parameters in **< 1 millisecond**.
+
+- **Deterministic Intent Classifier & Slot Extractor**: Parses commands and extracts parameters in **less than 1 millisecond**.
 - **Fuzzy Matcher**: Tolerates speech-to-text transcription typos and phonetic variations using Levenshtein distance.
 - **Context Memory**: Tracks conversational state across turns (e.g. *"What is 25 times 4?"* → *"100"* → *"Add 50 to that"* → *"150"*).
 - **Safe Recursive-Descent Math Evaluator**: Solves arithmetic, percentages, powers, square roots, and unit conversions offline.
 - **Offline Knowledge Base**: Curated encyclopedic database of world capitals, astronomy, science, history, and witty responses.
 - **Hardware Action Dispatcher**: Directly manages flashlight, audio streams, dual-method battery monitoring, alarms, timers, app launching, app closing, and local SQLite notes.
 
----
-
 ## Key Features
 
 ### 1. Holographic Arc Reactor HUD & System Overlay
+
 - **Holographic Arc Reactor (`JarvisVisualizerView`)**: Custom hardware-accelerated canvas rendering concentric rotating energy rings, segment ticks, and a pulsating core responding in real time to microphone audio input (`rmsDb`).
 - **Floating System Overlay (`JarvisOverlayService`)**: Draggable glassmorphic card that floats over any application on your screen via `SYSTEM_ALERT_WINDOW`, enabling hands-free or one-tap voice interaction anywhere on the device.
 - **Acoustic Self-Echo Cancellation**: Prevents the assistant from listening to its own voice by pausing microphone intake during speech synthesis and verifying response audio.
@@ -56,11 +54,9 @@ Instead, **Amara Assistant** uses a **high-speed, multi-layer Natural Language U
 | **World Facts & Trivia** | *"What is the capital of France?"*, *"Speed of light"*, *"Who created Android?"* | Instant factual lookup from curated offline knowledge base |
 | **Casual Conversation** | *"How are you?"*, *"What's up?"*, *"Tell me a joke"* | Conversational small talk and humor |
 
----
-
 ## Project Architecture & File Structure
 
-```
+```text
 abztech assistant/
 ├── app/
 │   ├── build.gradle                              # Android build configuration (compileSdk 34, minSdk 24)
@@ -116,32 +112,33 @@ abztech assistant/
 └── README.md
 ```
 
----
-
 ## How to Build the APK
 
 ### Method 1: GitHub Actions CI (Fastest)
+
 Every push to `main` automatically runs all 33 offline tests and builds a debug APK.
+
 1. Go to the **Actions** tab on your GitHub repository: `abztech-assistant`.
 2. Click the latest **Build Android APK** workflow run.
 3. Download the **`Amara-Assistant-Debug-APK`** artifact zip containing `app-debug.apk`.
 
 ### Method 2: Using Android Studio
+
 1. Open **Android Studio**.
 2. Select **File → Open...** and choose the project root folder.
 3. Allow Gradle to sync.
 4. Select **Build → Build Bundle(s) / APK(s) → Build APK(s)**.
 5. Retrieve your compiled APK at:
-   ```
-   app/build/outputs/apk/debug/app-debug.apk
-   ```
+
+```text
+app/build/outputs/apk/debug/app-debug.apk
+```
 
 ### Method 3: Command Line
+
 ```powershell
 ./gradlew assembleDebug
 ```
-
----
 
 ## Testing the Offline Brain Without an Android Device
 
@@ -156,9 +153,10 @@ java -cp "test-standalone/build;app/src/main/java" com.abztech.assistant.Standal
 ```
 
 **Output**:
-```
+
+```text
 ==================================================
-    AMARA OFFLINE AI ASSISTANT - ENGINE TEST      
+    AMARA OFFLINE AI ASSISTANT - ENGINE TEST
 ==================================================
 ✓ Test 1 Passed: 25 * 4 -> [RESULT: 100]
 ✓ Test 2 Passed: 15% of 240 -> [RESULT: 36]
@@ -198,17 +196,14 @@ RESULTS: 33 / 33 TESTS PASSED (100% OFFLINE)
 ==================================================
 ```
 
----
-
 ## Enabling 100% Offline Speech Recognition on Android
 
 Android's built-in `SpeechRecognizer` runs offline when the offline language model is downloaded:
+
 1. Open your Android phone's **Settings**.
 2. Go to **System → Languages & input → Speech → Voice typing** (or search *"Offline speech recognition"* in Settings).
-3. Under the **Offline** tab, ensure your language (e.g., **English (US)**) is downloaded (~40–50 MB).
+3. Under the **Offline** tab, ensure your language (e.g., **English (US)**) is downloaded (~40 to 50 MB).
 4. Once downloaded, transcription works entirely offline in airplane mode with zero latency.
-
----
 
 ## Permissions Used
 
@@ -222,7 +217,6 @@ Android's built-in `SpeechRecognizer` runs offline when the offline language mod
 - `CALL_PHONE` / `SEND_SMS`: Placing calls and drafting text messages.
 - `QUERY_ALL_PACKAGES`: Finding, launching, and closing installed apps on the device.
 
----
-
 ## License
-Created for **AbzTech**. Open for personal and commercial adaptation.
+
+**Made with ❤️ by abztech.**
